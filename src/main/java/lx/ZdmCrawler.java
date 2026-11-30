@@ -1,6 +1,8 @@
 package lx;
 
 import java.net.HttpCookie;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -39,6 +41,7 @@ import org.openqa.selenium.chrome.ChromeOptions;
 import org.openqa.selenium.support.ui.ExpectedConditions;
 import org.openqa.selenium.support.ui.WebDriverWait;
 
+import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONException;
 import com.alibaba.fastjson.JSONObject;
 import com.google.common.collect.Lists;
@@ -160,7 +163,9 @@ public class ZdmCrawler {
         List<Zdm> keep = new ArrayList<>();
         for (Zdm z : zdms) {
             String tagText = z.getTags() == null ? "" : z.getTags();
-            boolean tagHit = tagWords.isEmpty()
+            //关键词源接口不带角标, 跳过标签门槛; 发现频道仍按词表判定
+            boolean fromKeyword = "keyword".equals(z.getSource());
+            boolean tagHit = tagWords.isEmpty() || fromKeyword
                     || StreamUtils.findFirst(tagWords, w -> tagText.contains(w)) != null;
 
             Double priceValue = Utils.parsePrice(z.getPrice());
@@ -189,11 +194,12 @@ public class ZdmCrawler {
             boolean push = tagWords.isEmpty() ? priceKeep : (tagOnly ? tagHit : (tagHit && priceKeep));
 
             if (push) {
+                String sourceTag = fromKeyword ? "关键词源" : "发现频道";
                 String reason = tagOnly
-                        ? "命中标签[" + tagText + "]"
+                        ? sourceTag + " 命中标签[" + tagText + "]"
                         : (historyMin == null
-                        ? "首次出现(基线),标签[" + tagText + "]"
-                        : "命中标签[" + tagText + "]且达到/跌破历史最低(" + historyMin + ")");
+                        ? sourceTag + " 首次出现(基线),标签[" + tagText + "]"
+                        : sourceTag + " 命中标签[" + tagText + "]且达到/跌破历史最低(" + historyMin + ")");
                 System.out.println("推送: " + reason + " | " + z.getTitle() + " | price=" + z.getPrice());
                 keep.add(z);
             } else if (detail) {
@@ -215,8 +221,11 @@ public class ZdmCrawler {
         //上次执行后未推送的优惠信息
         List<Zdm> unPush = ZdmMapper.unPush();
 
+        //关键词搜索接口的商品(机械键盘/牛奶等), 与发现频道合并后一起参与过滤
+        List<Zdm> keywordItems = obtainKeywordArticles(zoneId);
+
         //从网页上获取的优惠信息
-        Stream<Zdm> crawled = ZDM_URL.stream().flatMap(url -> {
+        Stream<Zdm> crawled = Stream.concat(ZDM_URL.stream().flatMap(url -> {
             List<Zdm> zdmPage = new ArrayList<>();
             int interval = PAGE_INTERVAL_MS;
             for (int i = 1; i <= maxPageSize; i++) {
@@ -244,11 +253,79 @@ public class ZdmCrawler {
                 }
             }
             return zdmPage.stream();
-        });
+        }), keywordItems.stream());
 
         return Stream.concat(crawled, unPush.stream())  //两个stream合并,一起参与排序和去重操作
                 .sorted(Comparator.comparing(Zdm::getComments, Comparator.comparingInt(Integer::parseInt)).reversed())    //评论数量倒序,用LinkedHashSet保证有序
                 .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /**
+     * 关键词搜索接口取数。与 RSSHub /smzdm/keyword 同源, 走 app 接口, 无 WAF、无需 cookie。
+     * 该来源返回的商品不带平台角标, source 标记为 keyword, 过滤时跳过标签门槛, 仍走黑白词与比价。
+     */
+    private static List<Zdm> obtainKeywordArticles(ZoneId zoneId) {
+        List<Zdm> out = new ArrayList<>();
+        for (String keyword : KEYWORD_SEARCH) {
+            try {
+                String url = KEYWORD_API + URLEncoder.encode(keyword, StandardCharsets.UTF_8);
+                HttpResponse response = HttpUtil.createGet(url)
+                        .header(Header.USER_AGENT, Utils.userAgent())
+                        .header(Header.ACCEPT, "application/json")
+                        .header(Header.REFERER, "https://search.smzdm.com/")
+                        .execute();
+                String body = response.body();
+                if (body == null || !body.trim().startsWith("{")) {
+                    System.out.println("关键词[" + keyword + "]接口返回异常, status=" + response.getStatus() + ", 跳过");
+                    continue;
+                }
+                JSONObject root = JSONObject.parseObject(body);
+                JSONObject data = root.getJSONObject("data");
+                JSONArray rows = data == null ? null : data.getJSONArray("rows");
+                List<Zdm> list = new ArrayList<>();
+                if (rows != null) {
+                    //逐字段手动映射: 关键词接口里有字符串数组(article_tag_arr), 不能整体反序列化成 Zdm
+                    for (int i = 0; i < rows.size(); i++) {
+                        JSONObject row = rows.getJSONObject(i);
+                        if (row == null || row.getString("article_url") == null || row.getString("article_title") == null) {
+                            continue;
+                        }
+                        Zdm zdm = new Zdm();
+                        zdm.setArticleId(row.getString("article_id"));
+                        zdm.setTitle(row.getString("article_title"));
+                        zdm.setUrl(row.getString("article_url"));
+                        zdm.setPicUrl(row.getString("article_pic"));
+                        zdm.setPrice(row.getString("article_price"));
+                        zdm.setVoted(row.getString("article_love_count"));
+                        zdm.setComments(row.getString("article_comment"));
+                        zdm.setArticleMall(row.getString("article_mall"));
+                        zdm.setTimesort(row.getString("publish_date_lt"));
+                        list.add(zdm);
+                    }
+                }
+
+                list.forEach(zdm -> {
+                    zdm.setSource("keyword");
+                    zdm.setComments(Utils.strNumberFormat(zdm.getComments()));
+                    zdm.setVoted(Utils.strNumberFormat(zdm.getVoted()));
+                    zdm.setTags("");
+
+                    String timestamp = zdm.getTimesort();
+                    if (timestamp == null || timestamp.trim().isEmpty()) {
+                        timestamp = String.valueOf(System.currentTimeMillis() / 1000);
+                    }
+                    zdm.setArticle_time(Instant.ofEpochMilli(Long.parseLong(timestamp.trim() + "000"))
+                            .atZone(zoneId)
+                            .toLocalDateTime().toString());
+                });
+                out.addAll(list);
+                System.out.println("关键词[" + keyword + "]获取成功, 条数" + list.size());
+                ThreadUtil.sleep(ThreadLocalRandom.current().nextInt(300, 800));
+            } catch (Exception e) {
+                System.out.println("关键词[" + keyword + "]获取失败, 跳过该关键词: " + e.getMessage());
+            }
+        }
+        return out;
     }
 
     private static List<Zdm> processCrawl(String url, int retry) {
@@ -459,7 +536,7 @@ public class ZdmCrawler {
         cookies.add(new HttpCookie("x-waf-captcha-referer", ""));
         Cookie ckguid = driver.manage().getCookieNamed("__ckguid");
         if (ckguid != null)
-            cookies.add(new HttpCookie("__ckguid", ckguid.getValue()));
+            cookies.add(new HttpCookie(ckguid.getName(), ckguid.getValue()));
         if (wTsfp != null) {
             cookies.add(new HttpCookie("w_tsfp", wTsfp.getValue()));
             expiredDate = wTsfp.getExpiry();
