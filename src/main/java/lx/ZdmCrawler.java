@@ -536,7 +536,7 @@ public class ZdmCrawler {
         cookies.add(new HttpCookie("x-waf-captcha-referer", ""));
         Cookie ckguid = driver.manage().getCookieNamed("__ckguid");
         if (ckguid != null)
-            cookies.add(new HttpCookie(ckguid.getName(), ckguid.getValue()));
+            cookies.add(new HttpCookie("__ckguid", ckguid.getValue()));
         if (wTsfp != null) {
             cookies.add(new HttpCookie("w_tsfp", wTsfp.getValue()));
             expiredDate = wTsfp.getExpiry();
