@@ -34,16 +34,16 @@ public class Zdm implements Crawlable {
     @JSONField(name = "article_url")
     String url;
 
-    //优惠信息商品图片缩略图
-    @JSONField(name = "article_pic_url")
+    //优惠信息商品图片缩略图(发现接口 article_pic_url, 关键词接口 article_pic)
+    @JSONField(name = "article_pic_url", alternateNames = {"article_pic"})
     String picUrl;
 
     //价格
     @JSONField(name = "article_price")
     String price;
 
-    //点值的数量
-    @JSONField(name = "article_rating")
+    //点值的数量(发现接口 article_rating, 关键词接口 article_love_count)
+    @JSONField(name = "article_rating", alternateNames = {"article_love_count"})
     String voted;
 
     //评论的数量
@@ -56,7 +56,7 @@ public class Zdm implements Crawlable {
 
     //优惠信息发布时间(由接口返回的时间戳格式, 因为不方便阅读,这个字段不持久化进数据库)
     @Transient
-    @JSONField(name = "timesort")
+    @JSONField(name = "timesort", alternateNames = {"publish_date_lt"})
     String timesort;
 
     //优惠信息发布时间(yyyy-MM-ddTHH:mm:ss)
@@ -64,6 +64,10 @@ public class Zdm implements Crawlable {
 
     //是否已推送
     Boolean pushed;
+
+    //数据来源: faxian=发现频道(带角标), keyword=关键词搜索接口(无角标)。不持久化
+    @Transient
+    String source;
 
     /**
      * 平台角标(接口字段 zhifa_tag), 正常是 {"name":"历史低价","url":...}
