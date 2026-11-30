@@ -12,6 +12,12 @@ public interface Const {
     List<String> ZDM_URL = Lists.newArrayList("https://faxian.smzdm.com/json_more?filter=h2s0t0f0c3&page=",
             "https://faxian.smzdm.com/json_more?filter=h3s0t0f0c3&page=");
 
+    //关键词搜索接口: 与 RSSHub /smzdm/keyword 路由同源的 app 接口, 不走搜索页 WAF, 无需 cookie
+    String KEYWORD_API = "https://api.smzdm.com/v1/list?type=good_price&order=time&offset=0&limit=20&keyword=";
+
+    //需要单独盯的关键词, 标题命中白名单后仍会经过黑白词与比价过滤; 该来源无平台角标, 不参与标签门槛
+    List<String> KEYWORD_SEARCH = Lists.newArrayList("机械键盘", "牛奶");
+
     //WxPusher极简推送模式的链接
     String WXPUSHER_URL = "https://wxpusher.zjiecode.com/api/send/message/simple-push";
 
