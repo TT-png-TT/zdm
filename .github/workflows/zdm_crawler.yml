@@ -12,9 +12,9 @@ on:
         description: '立即生成提交记录'
         type: boolean
         default: False
-      # 勾上后，本次运行会在结束时自动触发一小时后的一次运行（自链点火用）
+      # 勾上后，本次运行会在结束时自动触发两小时后的一次运行（自链点火用）
       chain:
-        description: '启动自链（勾上后会每小时自维持）'
+        description: '启动自链（勾上后会每两小时自维持）'
         type: boolean
         default: False
 
@@ -95,7 +95,7 @@ jobs:
         emailPort: 465
         # 接收优惠信息的邮箱 为空代表不进行邮箱推送
         emailAccount: ${{secrets.emailAccount}}
-        # 接收优惠信息的邮箱的授权码 为空代表不进行邮箱推送
+        # 接收优惠信息的授权码 为空代表不进行邮箱推送
         emailPassword: ${{secrets.emailPassword}}
         # WxPusher极简推送模式的spt 为空代表不进行Wx推送
         spt: ${{secrets.spt}}
@@ -135,19 +135,19 @@ jobs:
         commit-message: 'update articles'
         token: ${{secrets.GIT_TOKEN}}
 
-  # 自链：与抓取并行，睡觉一小时后再点火下一次。抓取那一步挂了也不会影响续链
+  # 自链：与抓取并行，睡觉两小时后再点火下一次。抓取那一步挂了也不会影响续链
   chain:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.chain == 'true'
     runs-on: ubuntu-latest
-    # 睡一小时 + 重试留足余量
-    timeout-minutes: 75
+    # 睡两小时 + 重试留足余量
+    timeout-minutes: 135
     steps:
-    - name: wait one hour then dispatch next run
+    - name: wait two hours then dispatch next run
       env:
         GIT_TOKEN: ${{secrets.GIT_TOKEN}}
       run: |
-        echo "本次运行号 ${{ github.run_number }}, 一小时后触发下一次"
-        sleep 3600
+        echo "本次运行号 ${{ github.run_number }}, 两小时后触发下一次"
+        sleep 7200
         for i in 1 2 3 4 5; do
           CODE=$(curl -s -o /tmp/resp.txt -w '%{http_code}' -X POST \
             -H "Authorization: Bearer $GIT_TOKEN" \
@@ -165,7 +165,7 @@ jobs:
         echo "重试全部失败, 链断开, 等下一次定时补种"
         exit 1
 
-  # 补种：只在 schedule 触发时运行，最近一小时内没有自链运行才点火，避免凭空多出一条链
+  # 补种：只在 schedule 触发时运行，最近两小时内没有自链运行才点火，避免凭空多出一条链
   seed:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
@@ -177,8 +177,8 @@ jobs:
       run: |
         RECENT=$(curl -s -H "Accept: application/vnd.github+json" \
           "https://api.github.com/repos/${{ github.repository }}/actions/workflows/zdm_crawler.yml/runs?per_page=10&event=workflow_dispatch" \
-          | jq '[.workflow_runs[] | select((now - (.created_at|fromdate)) < 3600)] | length')
-        echo "最近一小时内的手动/自链运行数: $RECENT"
+          | jq '[.workflow_runs[] | select((now - (.created_at|fromdate)) < 7200)] | length')
+        echo "最近两小时内的手动/自链运行数: $RECENT"
         if [ "$RECENT" -gt 0 ]; then
           echo "链还活着, 不补种"
           exit 0
