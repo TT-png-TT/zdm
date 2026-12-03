@@ -136,7 +136,7 @@ public class ZdmCrawler {
      * 标签 + 比价过滤。
      *
      * 标签部分：读 ./tag_words.txt, 命中任意一个词(子串匹配)即视为“带目标角标”(新低/史低/白菜价等)。
-     * 比价部分：解析价格后与近 days 天内同款历史最低比较，首次出现视为基线。
+     * 比价部分：解析价格后与近 days 天内同款历史最低比较；首次出现只记基线不推，后续跌破历史最低才推。
      * tagFilterMode:
      * - and(默认)：标签命中且达到历史最低才推
      * - only：只要标签命中就推(不再看自建历史最低)
@@ -189,7 +189,8 @@ public class ZdmCrawler {
             record.setObservedAt(LocalDateTime.now().toString());
             PriceRecordMapper.save(record);
 
-            boolean priceKeep = historyMin == null || priceValue <= historyMin;
+            //基线不推: 历史为空说明是首次出现, 只把本次价格记入历史库, 不推送; 只有后续跌破历史最低才推
+            boolean priceKeep = historyMin != null && priceValue <= historyMin;
             //用标签做门槛时, and模式下如果连标签都没有就不必再打印比价结论
             boolean push = tagWords.isEmpty() ? priceKeep : (tagOnly ? tagHit : (tagHit && priceKeep));
 
@@ -197,13 +198,13 @@ public class ZdmCrawler {
                 String sourceTag = fromKeyword ? "关键词源" : "发现频道";
                 String reason = tagOnly
                         ? sourceTag + " 命中标签[" + tagText + "]"
-                        : (historyMin == null
-                        ? sourceTag + " 首次出现(基线),标签[" + tagText + "]"
-                        : sourceTag + " 命中标签[" + tagText + "]且达到/跌破历史最低(" + historyMin + ")");
+                        : sourceTag + " 达到/跌破历史最低(" + historyMin + "),标签[" + tagText + "]";
                 System.out.println("推送: " + reason + " | " + z.getTitle() + " | price=" + z.getPrice());
                 keep.add(z);
             } else if (detail) {
-                if (!tagHit) {
+                if (historyMin == null) {
+                    System.out.println("首次出现(仅记基线,不推): [" + tagText + "] | " + z.getTitle());
+                } else if (!tagHit) {
                     System.out.println("无目标标签,不推: [" + tagText + "] | " + z.getTitle());
                 } else {
                     System.out.println("有标签但高于历史最低(" + historyMin + "),不推: [" + tagText + "] | " + z.getTitle());
@@ -221,7 +222,7 @@ public class ZdmCrawler {
         //上次执行后未推送的优惠信息
         List<Zdm> unPush = ZdmMapper.unPush();
 
-        //关键词搜索接口的商品(机械键盘/牛奶等), 与发现频道合并后一起参与过滤
+        //关键词搜索接口的商品(橄榄油/牛奶等), 与发现频道合并后一起参与过滤
         List<Zdm> keywordItems = obtainKeywordArticles(zoneId);
 
         //从网页上获取的优惠信息
