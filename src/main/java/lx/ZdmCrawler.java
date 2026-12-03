@@ -136,7 +136,7 @@ public class ZdmCrawler {
      * 标签 + 比价过滤。
      *
      * 标签部分：读 ./tag_words.txt, 命中任意一个词(子串匹配)即视为“带目标角标”(新低/史低/白菜价等)。
-     * 比价部分：解析价格后与近 days 天内同款历史最低比较；首次出现只记基线不推，后续跌破历史最低才推。
+     * 比价部分：解析价格后与近 days 天内同款历史最低比较；命中目标标签的商品直接推、不比价；无标签商品首次出现只记基线不推，后续跌破历史最低才推。
      * tagFilterMode:
      * - and(默认)：标签命中且达到历史最低才推
      * - only：只要标签命中就推(不再看自建历史最低)
@@ -163,10 +163,10 @@ public class ZdmCrawler {
         List<Zdm> keep = new ArrayList<>();
         for (Zdm z : zdms) {
             String tagText = z.getTags() == null ? "" : z.getTags();
-            //关键词源接口不带角标, 跳过标签门槛; 发现频道仍按词表判定
+            //关键词源接口不带角标, 不算命中目标标签, 仍走比价; 发现频道按词表判定
             boolean fromKeyword = "keyword".equals(z.getSource());
-            boolean tagHit = tagWords.isEmpty() || fromKeyword
-                    || StreamUtils.findFirst(tagWords, w -> tagText.contains(w)) != null;
+            boolean labelHit = !fromKeyword && !tagWords.isEmpty()
+                    && StreamUtils.findFirst(tagWords, w -> tagText.contains(w)) != null;
 
             Double priceValue = Utils.parsePrice(z.getPrice());
             if (priceValue == null) {
@@ -189,25 +189,23 @@ public class ZdmCrawler {
             record.setObservedAt(LocalDateTime.now().toString());
             PriceRecordMapper.save(record);
 
-            //基线不推: 历史为空说明是首次出现, 只把本次价格记入历史库, 不推送; 只有后续跌破历史最低才推
+            //无标签商品: 基线不推, 只有后续跌破历史最低才推
             boolean priceKeep = historyMin != null && priceValue <= historyMin;
-            //用标签做门槛时, and模式下如果连标签都没有就不必再打印比价结论
-            boolean push = tagWords.isEmpty() ? priceKeep : (tagOnly ? tagHit : (tagHit && priceKeep));
+            //命中目标标签(白菜党/历史低价等)直接推, 不走比价
+            boolean push = tagWords.isEmpty() ? priceKeep : (tagOnly ? labelHit : (labelHit || priceKeep));
 
             if (push) {
                 String sourceTag = fromKeyword ? "关键词源" : "发现频道";
-                String reason = tagOnly
-                        ? sourceTag + " 命中标签[" + tagText + "]"
+                String reason = labelHit
+                        ? sourceTag + " 命中标签[" + tagText + "], 直接推(不比价)"
                         : sourceTag + " 达到/跌破历史最低(" + historyMin + "),标签[" + tagText + "]";
                 System.out.println("推送: " + reason + " | " + z.getTitle() + " | price=" + z.getPrice());
                 keep.add(z);
             } else if (detail) {
                 if (historyMin == null) {
                     System.out.println("首次出现(仅记基线,不推): [" + tagText + "] | " + z.getTitle());
-                } else if (!tagHit) {
-                    System.out.println("无目标标签,不推: [" + tagText + "] | " + z.getTitle());
                 } else {
-                    System.out.println("有标签但高于历史最低(" + historyMin + "),不推: [" + tagText + "] | " + z.getTitle());
+                    System.out.println("无目标标签且高于历史最低(" + historyMin + "),不推: [" + tagText + "] | " + z.getTitle());
                 }
             }
         }
